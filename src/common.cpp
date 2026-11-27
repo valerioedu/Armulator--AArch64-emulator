@@ -7,6 +7,6 @@ u32 extractBits(u32 inst, u8 high, u8 low) {
 }
 
 i64 signExtend(u32 val, u32 bits) {
-	u32 shift = 64 - bits;
-	return (i64(val) << shift) >> shift;
+    u32 shift = 64 - bits;
+    return static_cast<i64>(static_cast<u64>(val) << shift) >> shift;
 }

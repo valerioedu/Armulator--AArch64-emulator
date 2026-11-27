@@ -5,56 +5,14 @@
 
 using namespace std;
 
-ifstream            Core::stream{};
-vector<byte>        Core::memory;
-array<byte, 32768>  Core::romMemory;
-
-Core::Core(size_t memSize) {
-    regs.reserve(32);
-    for (int i = 0; i < 32; i++) {
-        regs.emplace_back(i, 0);
-    }
-
-    if (idx == 0) {
-        memory.resize(memSize, byte{0});
-        memory[0x2000] = byte{42};
+Core::Core(MemoryBus& memBus) : memoryBus(memBus) {
+    for (u8 i{0}; i < 32; i++) {
+        regs[i] = GPRegister{i, 0};
     }
 
     RVBAR_EL3.setValue(0ULL);
     exceptionLevel = ExceptionLevel::EL3;
-    idx++;
-}
-
-Core::~Core() {
-    regs.clear();
-    if (--idx == 0) {
-        memory.clear();
-    }
-}
-
-template <typename T>
-T Core::read(u64 addr) const {
-    T val{};
-    if (addr + sizeof(T) <= memory.size() && addr + sizeof(T) >= addr) [[likely]] {
-        memcpy(&val, &memory[addr], sizeof(T));
-    } else {
-        if (addr >= memOffset && (addr - memOffset + sizeof(T)) <= memory.size()) {
-            memcpy(&val, (&memory[addr - memOffset]), sizeof(T));
-        } else {
-            val = static_cast<T>(-1);
-        }
-    }
-
-    return val;
-}
-
-template <typename T>
-void Core::write(u64 addr, T val) {
-    if (addr + sizeof(T) <= memory.size() && addr + sizeof(T) >= addr) [[likely]] {
-        memcpy(&memory[addr], &val, sizeof(T));
-    } else if (addr >= memOffset && (addr - memOffset + sizeof(T)) <= memory.size()) {
-        memcpy((&memory[addr - memOffset]), &val, sizeof(T));
-    }
+    coreID = ++idx;
 }
 
 SpecialRegister& Core::currentSP() {
@@ -75,7 +33,7 @@ u64 Core::getReg(u8 idx, bool isSp) {
     } else {
         //TODO: panic function
         exit(1);
-        return u64(-1);
+        return static_cast<u64>(-1);
     }
 }
 
@@ -125,20 +83,20 @@ void Core::executeCSelection(u32 raw) {
 
 }
 
-void Core::execute() {
+ExecutionStatus Core::execute() {
     u32 raw = read<u32>(pc.getValue());
     if (extractBits(raw, 30, 26) == 0b00101) {
         u32 op = extractBits(raw, 31, 31);
         u32 imm26 = extractBits(raw, 25, 0);
         i64 offset = signExtend(imm26, 26) * 4;
-        u64 target = u64(i64(pc.getValue()) + offset);
+        u64 target = static_cast<u64>(static_cast<i64>(pc.getValue()) + offset);
 
         if (op == 1) {
             setReg(30, pc.getValue() + 4, false);
         }
 
         pc.setValue(target);
-        return;
+        return ExecutionStatus::Success;
     }
 
     if (extractBits(raw, 28, 23) == 0b100010) {
@@ -169,7 +127,7 @@ void Core::execute() {
                     value |= (1u << 29);
                 }
 
-                if (((i64(rnVal) ^ i64(imm12)) & (i64(rnVal) ^ i64(res))) < 0) {
+                if (((static_cast<i64>(rnVal) ^ static_cast<i64>(imm12)) & (static_cast<i64>(rnVal) ^ static_cast<i64>(res))) < 0) {
                     value |= (1u << 28);
                 }
             } else {
@@ -195,7 +153,7 @@ void Core::execute() {
 
             NZCV.setValue(value);
             pc.setValue(pc.getValue() + 4);
-            return;
+            return ExecutionStatus::Success;
         }
 
         u64 res = (op == 1) ? (rnVal - imm12) : (rnVal + imm12);
@@ -206,8 +164,45 @@ void Core::execute() {
         setReg(rd, res, rdIsSp);
 
         pc.setValue(pc.getValue() + 4);
-        return;
+        return ExecutionStatus::Success;
     }
+
+    if (extractBits(raw, 28, 24) == 0b01011 && extractBits(raw, 21, 21) == 0) {
+		u32 shift = extractBits(raw, 23, 22);
+		u32 imm6 = extractBits(raw, 15, 10);
+		bool sf = (extractBits(raw, 31, 31) == 1);
+
+		if (shift == 0b11 || (!sf && imm6 >= 32)) {
+			//panic
+            exit(1);
+            return ExecutionStatus::Fail;
+		}
+
+		bool op = (extractBits(raw, 30, 30) == 1);
+		bool s = (extractBits(raw, 29, 29));
+		u32 rm = extractBits(raw, 20, 16);
+		u32 rn = extractBits(raw, 9, 5);
+		u32 rd = extractBits(raw, 4, 0);
+
+        if (op) {
+            if (s) {
+
+            } else {
+                u64 value = getReg(rn) - getReg(rm);
+                setReg(rd, value);
+            }
+        } else {
+            if (s) {
+
+            } else {
+                u64 value = getReg(rn) + getReg(rm);
+                setReg(rd, value);
+            }
+        }
+
+        pc.setValue(pc.getValue() + 4);
+        return ExecutionStatus::Success;
+	}
 
     if (extractBits(raw, 29, 24) == 0b111001) {
         u32 size = extractBits(raw, 31, 30);
@@ -248,12 +243,15 @@ void Core::execute() {
         }
 
         pc.setValue(pc.getValue() + 4);
-        return;
+        return ExecutionStatus::Success;
     }
+
+    return ExecutionStatus::Fail;
 }
 
 void Core::dumpRegisters() const {
     cout << hex << showbase << endl;
+    println("[Core {:#d}]\n", coreID);
     for (int i = 0; i < 30; i += 2) {
         println("{:<4}: {:#x}\t{:<4}: {:#x}",
              regs[i].getName(), regs[i].getValue(),
@@ -270,11 +268,5 @@ void Core::dumpRegisters() const {
 }
 
 void Core::dumpMemory(size_t start, size_t end) const {
-    if (end == size_t(-1)) {
-        end = memory.size();
-    }
-
-    for (size_t i = start; i < end; i++) {
-        println("{:<#04x}: {:#04x}", i, to_underlying(memory[i]));
-    }
+    memoryBus.dumpMemory(start, end);
 }

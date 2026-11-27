@@ -3,21 +3,23 @@
 
 #include <common.hpp>
 #include <register.hpp>
+#include <memorybus.hpp>
 #include <string>
 #include <vector>
 #include <array>
-#include <fstream>
 
 using GPRegister = Register<u64>;
 
-constexpr u64 memOffset = 0x100000;
+enum class ExecutionStatus {
+    Success,
+    Fail
+};
 
 class Core {
 private:
     static inline u32 idx = 0;
-    static std::ifstream stream;
-    static std::vector<std::byte> memory;
-    static std::array<std::byte, 32768> romMemory;
+    u32 coreID;
+    MemoryBus& memoryBus;
     enum class ExceptionLevel {
         EL0,
         EL1,
@@ -38,24 +40,30 @@ private:
     void executeCSelection(u32 raw);
 
 public:
-    std::vector<GPRegister> regs;
+    std::array<GPRegister, 32> regs;
     SpecialRegister pc{33, "pc", 0};
     SpecialRegister NZCV{33,"NZCV", 0};
     SpecialRegister RVBAR_EL3{33, "RVBAR_EL3", 0};
     SpecialRegister SP_EL[4]{{33, "SP_EL0", 0}, {33, "SP_EL1", 0}, {33, "SP_EL2", 0}, {33, "SP_EL3", 0}};
 
-    Core(size_t memSize = 268'435'456);
-    ~Core();
+    Core(MemoryBus& memBus);
 
     template <typename T>
-    T read(u64 addr) const;
+    T read(u64 addr) const {
+        return memoryBus.read<T>(addr);
+    }
 
     template <typename T>
-    void write(u64 addr, T val);
+    void write(u64 addr, T val) {
+        memoryBus.write<T>(addr, val);
+    }
 
     SpecialRegister& currentSP();
     const SpecialRegister& currentSP() const;
-    void execute();
+
+    [[nodiscard("Check successful Execution")]]
+    ExecutionStatus execute();
+
     void dumpRegisters() const;
     void dumpMemory(size_t start = 0, size_t end = size_t(-1)) const;
 };

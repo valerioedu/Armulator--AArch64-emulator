@@ -13,6 +13,7 @@ protected:
 
 public:
     Register(u8 id, T val = 0) : value(val), idx(id) { }
+    Register() : value(0), idx(0) { }
     virtual ~Register() = default;
 
     void setValue(T val) {
@@ -35,7 +36,7 @@ private:
 public:
     SpecialRegister(u8 id, std::string nm = "", u64 val = 0) : Register(id, val), name(nm) { }
 
-    string getName() const override {
+    std::string getName() const override {
         return name;
     }
 };
@@ -49,11 +50,11 @@ public:
 
     std::string getName() const override {
         if (prefix == 0) {
-            return "d" + to_string(idx);
+            return "d" + std::to_string(idx);
         } else if (prefix == 1) {
-            return "v" + to_string(idx);
+            return "v" + std::to_string(idx);
         } else {
-            return "z" + to_string(idx);
+            return "z" + std::to_string(idx);
         }
     }
 
