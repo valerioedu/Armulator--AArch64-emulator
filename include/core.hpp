@@ -30,14 +30,16 @@ private:
     u64 getReg(u8 idx, bool isSp = false);
     void setReg(u8 idx, u64 val, bool isSp = false);
 
-    void executeBranch(u32 raw);
-    void executeLoadStore(u32 raw);
-    void executeMove(u32 raw);
-    void executeArithmetic(u32 raw);
-    void executeBitfield(u32 raw);
-    void executeSystem(u32 raw);
-    void executeSIMD(u32 raw);
-    void executeCSelection(u32 raw);
+    bool checkCondition(u32 cond) const;
+
+    ExecutionStatus executeBranch(u32 raw);
+    ExecutionStatus executeLoadStore(u32 raw);
+    ExecutionStatus executeMove(u32 raw);
+    ExecutionStatus executeArithmetic(u32 raw);
+    ExecutionStatus executeBitfield(u32 raw);
+    ExecutionStatus executeSystem(u32 raw);
+    ExecutionStatus executeSIMD(u32 raw);
+    ExecutionStatus executeCSelection(u32 raw);
 
 public:
     std::array<GPRegister, 32> regs;
@@ -45,7 +47,10 @@ public:
     SpecialRegister NZCV{33,"NZCV", 0};
     SpecialRegister RVBAR_EL3{33, "RVBAR_EL3", 0};
     SpecialRegister SP_EL[4]{{33, "SP_EL0", 0}, {33, "SP_EL1", 0}, {33, "SP_EL2", 0}, {33, "SP_EL3", 0}};
-
+    SpecialRegister ELR_EL[3]{{33, "ELR_EL1", 0}, {33, "ELR_EL2", 0}, {33, "ELR_EL3", 0}};
+    SpecialRegister ESR_EL[3]{{33, "ESR_EL1", 0}, {33, "ESR_EL2", 0}, {33, "ESR_EL3", 0}};
+    SpecialRegister SPSR_EL[3]{{33, "SPSR_EL1", 0}, {33, "SPSR_EL2", 0}, {33, "SPSR_EL3", 0}};
+    
     Core(MemoryBus& memBus);
 
     template <typename T>

@@ -51,40 +51,34 @@ void Core::setReg(u8 idx, u64 val, bool isSp) {
     }
 }
 
-void Core::executeBranch(u32 raw) {
+bool Core::checkCondition(u32 cond) const {
+    u64 flags = NZCV.getValue();
+    bool n = (flags >> 31) & 1;
+    bool z = (flags >> 30) & 1;
+    bool c = (flags >> 29) & 1;
+    bool v = (flags >> 28) & 1;
 
+    bool result = false;
+    switch (cond >> 1) {
+        case 0b000: result = z; break;
+        case 0b001: result = c; break;
+        case 0b010: result = n; break;
+        case 0b011: result = v; break;
+        case 0b100: result = c && !z; break;
+        case 0b101: result = (n == v); break;
+        case 0b110: result = (n == v) && !z; break;
+        case 0b111: result = true; break;
+    }
+
+    if ((cond & 1) && cond != 0b1111) {
+        result = !result;
+    }
+
+    return result;
 }
 
-void Core::executeLoadStore(u32 raw) {
 
-}
-
-void Core::executeMove(u32 raw) {
-
-}
-
-void Core::executeArithmetic(u32 raw) {
-
-}
-
-void Core::executeBitfield(u32 raw) {
-
-}
-
-void Core::executeSystem(u32 raw) {
-
-}
-
-void Core::executeSIMD(u32 raw) {
-
-}
-
-void Core::executeCSelection(u32 raw) {
-
-}
-
-ExecutionStatus Core::execute() {
-    u32 raw = read<u32>(pc.getValue());
+ExecutionStatus Core::executeBranch(u32 raw) {
     if (extractBits(raw, 30, 26) == 0b00101) {
         u32 op = extractBits(raw, 31, 31);
         u32 imm26 = extractBits(raw, 25, 0);
@@ -99,6 +93,110 @@ ExecutionStatus Core::execute() {
         return ExecutionStatus::Success;
     }
 
+    if (extractBits(raw, 31, 24) == 0b01010100 && extractBits(raw, 4, 4) == 0) {
+        u32 imm19 = extractBits(raw, 23, 5);
+        u32 cond = extractBits(raw, 3, 0);
+
+        if (checkCondition(cond)) {
+            i64 offset = signExtend(imm19, 19) * 4;
+            u64 target = static_cast<u64>(static_cast<i64>(pc.getValue()) + offset);
+            pc.setValue(target);
+        } else {
+            pc.setValue(pc.getValue() + 4);
+        }
+
+        return ExecutionStatus::Success;
+    }
+
+    return ExecutionStatus::Fail;
+}
+
+ExecutionStatus Core::executeLoadStore(u32 raw) {
+    if (extractBits(raw, 29, 24) == 0b111001) {
+        u32 size = extractBits(raw, 31, 30);
+        u32 opc = extractBits(raw, 23, 22);
+        u32 imm12 = extractBits(raw, 21, 10);
+        u32 rn = extractBits(raw, 9, 5);
+        u32 rt = extractBits(raw, 4, 0);
+
+        if (opc <= 1) {
+            u32 offset = imm12 << size;
+            u64 addr = getReg(rn, true) + offset;
+
+            if (opc == 1) {
+                u64 r{};
+                if (size == 3) [[likely]] {
+                    r = read<u64>(addr);
+                } else if (size == 2) {
+                    r = read<u32>(addr);
+                } else if (size == 1) {
+                    r = read<u16>(addr);
+                } else if (size == 0) {
+                    r = read<u8>(addr);
+                }
+
+                setReg(rt, r, false);
+            } else {
+                u64 rtVal = getReg(rt, false);
+                if (size == 3) [[likely]] {
+                    write<u64>(addr, rtVal);
+                } else if (size == 2) {
+                    write<u32>(addr, static_cast<u32>(rtVal));
+                } else if (size == 1) {
+                    write<u16>(addr, static_cast<u16>(rtVal));
+                } else if (size == 0) {
+                    write<u8>(addr, static_cast<u8>(rtVal));
+                }
+            }
+        }
+
+        pc.setValue(pc.getValue() + 4);
+        return ExecutionStatus::Success;
+    }
+
+    return ExecutionStatus::Fail;
+}
+
+ExecutionStatus Core::executeMove(u32 raw) {
+    if (extractBits(raw, 28, 23) == 0b100101) {
+        bool sf = extractBits(raw, 31, 31) == 1;
+        u32 opc = extractBits(raw, 30, 29);
+        u32 hw = extractBits(raw, 22, 21);
+        u64 imm16 = extractBits(raw, 20, 5);
+        u32 rd = extractBits(raw, 4, 0);
+
+        if (!sf && (hw & 0b10) != 0) {
+            return ExecutionStatus::Fail;
+        }
+
+        u32 shift = hw * 16;
+        u64 shiftedImm = imm16 << shift;
+        u64 res = 0;
+
+        if (opc == 0b00) {
+            res = ~shiftedImm;
+        } else if (opc == 0b10) {
+            res = shiftedImm;
+        } else if (opc == 0b11) {
+            u64 mask = ~(0xFFFFULL << shift);
+            res = (getReg(rd, false) & mask) | shiftedImm;
+        } else {
+            return ExecutionStatus::Fail;
+        }
+
+        if (!sf) {
+            res &= 0xFFFF'FFFFULL;
+        }
+
+        setReg(rd, res, false);
+        pc.setValue(pc.getValue() + 4);
+        return ExecutionStatus::Success;
+    }
+
+    return ExecutionStatus::Fail;
+}
+
+ExecutionStatus Core::executeArithmetic(u32 raw) {
     if (extractBits(raw, 28, 23) == 0b100010) {
         bool sf = extractBits(raw, 31, 31) == 1;
         u32 op = extractBits(raw, 30, 30);
@@ -173,8 +271,6 @@ ExecutionStatus Core::execute() {
 		bool sf = (extractBits(raw, 31, 31) == 1);
 
 		if (shift == 0b11 || (!sf && imm6 >= 32)) {
-			//panic
-            exit(1);
             return ExecutionStatus::Fail;
 		}
 
@@ -204,46 +300,92 @@ ExecutionStatus Core::execute() {
         return ExecutionStatus::Success;
 	}
 
-    if (extractBits(raw, 29, 24) == 0b111001) {
-        u32 size = extractBits(raw, 31, 30);
-        u32 opc = extractBits(raw, 23, 22);
-        u32 imm12 = extractBits(raw, 21, 10);
-        u32 rn = extractBits(raw, 9, 5);
-        u32 rt = extractBits(raw, 4, 0);
+    if (extractBits(raw, 28, 24) == 0b10000) {
+        bool isPage = extractBits(raw, 31, 31) == 1;
+        u32 immlo = extractBits(raw, 30, 29);
+        u32 immhi = extractBits(raw, 23, 5);
+        u32 rd = extractBits(raw, 4, 0);
 
-        if (opc <= 1) {
-            u32 offset = imm12 << size;
-            u64 addr = getReg(rn, true) + offset;
+        u32 imm21 = (immhi << 2) | immlo;
+        i64 offset = signExtend(imm21, 21);
 
-            if (opc == 1) {
-                u64 r{};
-                if (size == 3) [[likely]] {
-                    r = read<u64>(addr);
-                } else if (size == 2) {
-                    r = read<u32>(addr);
-                } else if (size == 1) {
-                    r = read<u16>(addr);
-                } else if (size == 0) {
-                    r = read<u8>(addr);
-                }
-
-                setReg(rt, r, false);
-            } else {
-                u64 rtVal = getReg(rt, false);
-                if (size == 3) [[likely]] {
-                    write<u64>(addr, rtVal);
-                } else if (size == 2) {
-                    write<u32>(addr, static_cast<u32>(rtVal));
-                } else if (size == 1) {
-                    write<u16>(addr, static_cast<u16>(rtVal));
-                } else if (size == 0) {
-                    write<u8>(addr, static_cast<u8>(rtVal));
-                }
-            }
+        u64 base = pc.getValue();
+        if (isPage) {
+            offset <<= 12;
+            base &= ~0xFFFULL;
         }
 
+        setReg(rd, static_cast<u64>(static_cast<i64>(base) + offset), false);
         pc.setValue(pc.getValue() + 4);
         return ExecutionStatus::Success;
+    }
+
+    return ExecutionStatus::Fail;
+}
+
+ExecutionStatus Core::executeBitfield(u32 raw) {
+    return ExecutionStatus::Fail;
+}
+
+ExecutionStatus Core::executeSystem(u32 raw) {
+    return ExecutionStatus::Fail;
+}
+
+ExecutionStatus Core::executeSIMD(u32 raw) {
+    return ExecutionStatus::Fail;
+}
+
+ExecutionStatus Core::executeCSelection(u32 raw) {
+    return ExecutionStatus::Fail;
+}
+
+ExecutionStatus Core::execute() {
+    u32 raw = read<u32>(pc.getValue());
+    u32 op0 = extractBits(raw, 28, 25);
+    switch (op0) {
+        case 0b1000:
+        case 0b1001: {
+            u32 opImm = extractBits(raw, 25, 23);
+            if (opImm == 0b101) {
+                return executeMove(raw);
+            }
+
+            if (opImm == 0b110 || opImm == 0b111) {
+                return executeBitfield(raw);
+            }
+
+            return executeArithmetic(raw);
+        }
+
+        case 0b1010:
+        case 0b1011: {
+            if (extractBits(raw, 31, 24) == 0b11010100 ||
+                extractBits(raw, 31, 22) == 0b1101010100) {
+                return executeSystem(raw);
+            }
+
+            return executeBranch(raw);
+        }
+
+        case 0b0100:
+        case 0b0110:
+        case 0b1100:
+        case 0b1110:
+            return executeLoadStore(raw);
+
+        case 0b0101:
+        case 0b1101: {
+            if (extractBits(raw, 28, 21) == 0b1101100 ||
+                extractBits(raw, 28, 21) == 0b0101100) {
+                return executeCSelection(raw);
+            }
+
+            return executeArithmetic(raw);
+        }
+
+        case 0b0111:
+        case 0b1111:
+            return executeSIMD(raw);
     }
 
     return ExecutionStatus::Fail;
@@ -262,7 +404,7 @@ void Core::dumpRegisters() const {
              regs[30].getName(), regs[30].getValue(),
              currentSP().getName(), currentSP().getValue());
 
-    cout << endl << "PC: " << pc.getValue() << endl;
+    println("\nPC: {:#x}", pc.getValue());
 
     cout << dec << noshowbase;
 }

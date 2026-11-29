@@ -65,7 +65,7 @@ void inputLoop(stop_token stoken, atomic_bool &quitRequested) {
 void parseArguments(int argc, char *argv[], ifstream& stream) {
     for (int i = 1; i < argc; i++) {
         if (filesystem::is_regular_file(argv[i])) {
-            stream = ifstream{argv[i]};
+            stream.open(argv[i], ios::binary);
             break;
         }
     }
@@ -78,6 +78,5 @@ int main(int argc, char *argv[]) {
     parseArguments(argc, argv, stream);
     SoC soc{stream};
     soc.execute();
-    soc.dumpMemory(0x1FFD, 0x2010);
     return 0;
 }

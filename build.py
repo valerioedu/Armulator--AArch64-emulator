@@ -16,7 +16,10 @@ def main():
             executable.unlink()
 
     build_dir.mkdir()
-    subprocess.run(["cmake", ".."], cwd=build_dir, text=True, check=True)
+    if "--log" in sys.argv[1:]:
+        subprocess.run(["cmake", "..", "-DLOGGING=ON", "-DCMAKE_CXX_COMPILER=g++-16"], cwd=build_dir, text=True, check=True)
+    else:
+        subprocess.run(["cmake", "..", "-DCMAKE_CXX_COMPILER=g++-16"], cwd=build_dir, text=True, check=True)
     subprocess.run(["cmake", "--build", "."], cwd=build_dir, text=True, check=True)
 
     built_executable = build_dir / "armulator"
@@ -27,6 +30,9 @@ if __name__ == "__main__":
     try:
         main()
         if "--run" in sys.argv[1:]:
-            subprocess.run(["./armulator"])
+            run_idx = sys.argv.index("--run")
+            subprocess.run(["./armulator", *sys.argv[run_idx + 1:]])
+        elif "--test" in sys.argv[1:]:
+            subprocess.run(["./armulator", "build/test.bin"], check=False)
     except Exception as e:
         print(f"An error occurred: {e}")
