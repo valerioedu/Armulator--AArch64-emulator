@@ -25,6 +25,11 @@ SoC::SoC(ifstream& stream, u8 numCores, size_t memSize) : _stream(stream), memBu
 void SoC::execute() {
     extern atomic_bool quitRequested;
     ExecutionStatus status{ExecutionStatus::Success};
+
+#ifdef LOGGING
+    int idx = 0;
+    auto start = chrono::steady_clock::now();
+#endif
     while (!quitRequested.load(memory_order_relaxed) && status == ExecutionStatus::Success) {
         for (size_t i{0}; i < cores.size(); i++) {
             status = cores[i].execute();
@@ -38,7 +43,17 @@ void SoC::execute() {
                 break;
             }
         }
+
+#ifdef LOGGING
+        idx++;
+#endif
     }
+
+#ifdef LOGGING
+    auto end = chrono::steady_clock::now();
+    auto duration = chrono::duration_cast<chrono::milliseconds>(end - start);
+    println("Instructions executed: {}\nTime passed: {}ms\nInstructions rate: {}kHz", idx, duration.count(), idx / duration.count());
+#endif
 }
 
 void SoC::dumpMemory(size_t start, size_t end) const {

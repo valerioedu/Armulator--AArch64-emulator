@@ -4,9 +4,8 @@
 #include <common.hpp>
 #include <register.hpp>
 #include <memorybus.hpp>
-#include <string>
-#include <vector>
 #include <array>
+#include <chrono>
 
 using GPRegister = Register<u64>;
 
@@ -17,8 +16,14 @@ enum class ExecutionStatus {
 
 class Core {
 private:
+    static constexpr u64 timerHzFreq = 62'500'000ULL;
+
     static inline u32 idx = 0;
     u32 coreID;
+    u64 cntfrqEl0 = timerHzFreq;
+    u64 cntpCtlEl0 = 0;
+    u64 cntpCvalEl0 = 0;
+    std::chrono::steady_clock::time_point bootTime = std::chrono::steady_clock::now();
     MemoryBus& memoryBus;
     enum class ExceptionLevel {
         EL0,
@@ -41,9 +46,12 @@ private:
     ExecutionStatus executeSIMD(u32 raw);
     ExecutionStatus executeCSelection(u32 raw);
 
+    u64 currentPhysicalTicks() const;
+
 public:
     std::array<GPRegister, 32> regs;
     SpecialRegister pc{33, "pc", 0};
+    SpecialRegister DAIF{33, "DAIF", 0};
     SpecialRegister NZCV{33,"NZCV", 0};
     SpecialRegister RVBAR_EL3{33, "RVBAR_EL3", 0};
     SpecialRegister SP_EL[4]{{33, "SP_EL0", 0}, {33, "SP_EL1", 0}, {33, "SP_EL2", 0}, {33, "SP_EL3", 0}};

@@ -328,6 +328,73 @@ ExecutionStatus Core::executeBitfield(u32 raw) {
 }
 
 ExecutionStatus Core::executeSystem(u32 raw) {
+    if (extractBits(raw, 31, 22) == 0b1101010100) {
+        bool isRead = extractBits(raw, 21, 21) == 1;
+        u32 sysReg = extractBits(raw, 20, 5);
+        u32 rt = extractBits(raw, 4, 0);
+
+        if (isRead) {
+            u64 val = 0;
+            switch (sysReg) {
+                case 0xDF00:
+                    val = cntfrqEl0;
+                    break;
+
+                case 0xDF01:
+                    val = currentPhysicalTicks();
+                    break;
+
+                case 0xDF21:
+                    if ((cntpCtlEl0 & 1) && currentPhysicalTicks() >= cntpCvalEl0) {
+                        cntpCtlEl0 |= (1ULL << 2);
+                    } else {
+                        cntpCtlEl0 &= ~(1ULL << 2);
+                    }
+
+                    val = cntpCtlEl0;
+                    break;
+
+                case 0xDF20:
+                    val = static_cast<u64>(static_cast<i64>(cntpCvalEl0 - currentPhysicalTicks()));
+                    break;
+
+                case 0xDF22:
+                    val = cntpCvalEl0;
+                    break;
+
+                default:
+                    return ExecutionStatus::Fail;
+            }
+
+            setReg(rt, val, false);
+        } else {
+            u64 val = getReg(rt, false);
+            switch (sysReg) {
+                case 0xDF00:
+                    cntfrqEl0 = val;
+                    break;
+                
+                case 0xDF21:
+                    cntpCtlEl0 = (val & 0b11);
+                    break;
+                
+                case 0xDF20:
+                    cntpCvalEl0 = currentPhysicalTicks() + static_cast<i32>(val & 0xFFFF'FFFFULL);
+                    break;
+
+                case 0xDF22:
+                    cntpCvalEl0 = val;
+                    break;
+
+                default:
+                    return ExecutionStatus::Fail;
+            }
+        }
+
+        pc.setValue(pc.getValue() + 4);
+        return ExecutionStatus::Success;
+    }
+
     return ExecutionStatus::Fail;
 }
 
@@ -411,4 +478,10 @@ void Core::dumpRegisters() const {
 
 void Core::dumpMemory(size_t start, size_t end) const {
     memoryBus.dumpMemory(start, end);
+}
+
+u64 Core::currentPhysicalTicks() const {
+    auto now = chrono::steady_clock::now();
+    auto elapsedNs = chrono::duration_cast<std::chrono::nanoseconds>(now - bootTime).count();
+    return (static_cast<u64>(elapsedNs) * timerHzFreq / 1'000'000'000ULL);
 }
