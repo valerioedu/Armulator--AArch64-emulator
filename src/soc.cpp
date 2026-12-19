@@ -1,4 +1,5 @@
 #include <soc.hpp>
+#include <chrono>
 
 using namespace std;
 
@@ -25,21 +26,12 @@ SoC::SoC(ifstream& stream, u8 numCores, size_t memSize) : _stream(stream), memBu
 void SoC::execute() {
     extern atomic_bool quitRequested;
     ExecutionStatus status{ExecutionStatus::Success};
-    pollfd pfd{STDIN_FILENO, POLLIN, 0};
 
 #ifdef LOGGING
     int idx = 0;
     auto start = chrono::steady_clock::now();
 #endif
     while (!quitRequested.load(memory_order_relaxed) && status == ExecutionStatus::Success) {
-        int ret = poll(&pfd, 1, 0);
-        if (ret > 0 && (pfd.revents & POLLIN)) {
-            char c = 0;
-            if (read(STDIN_FILENO, &c, 1) > 0) {
-                uart->insert(c);
-            }
-        }
-
         for (size_t i{0}; i < cores.size(); i++) {
             status = cores[i].execute();
 
@@ -61,10 +53,24 @@ void SoC::execute() {
 #ifdef LOGGING
     auto end = chrono::steady_clock::now();
     auto duration = chrono::duration_cast<chrono::milliseconds>(end - start);
-    println("Instructions executed: {}\nTime passed: {}ms\nInstructions rate: {}kHz", idx, duration.count(), idx / duration.count());
+    string freq = "kHz";
+    int amount = duration.count();
+    if (duration.count() > 1000000) {
+        freq = "GHz";
+        amount *= 1000000;
+    } else if (duration.count() > 1000) {
+        freq = "MHz";
+        amount *= 1000;
+    }
+
+    println("Instructions executed: {}\nTime passed: {}ms\nInstructions rate: {}{}", idx, duration.count(), idx / amount, freq);
 #endif
 }
 
 void SoC::dumpMemory(size_t start, size_t end) const {
     memBus.dumpMemory(start, end);
+}
+
+void SoC::insert(char c) {
+    uart->insert(c);
 }

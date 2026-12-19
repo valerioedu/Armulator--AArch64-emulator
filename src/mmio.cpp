@@ -7,9 +7,9 @@ constexpr u32 FR_RXFE = (1U << 4);
 constexpr u32 FR_RXFF = (1U << 6);
 constexpr u32 FR_TXFE = (1U << 7);
 
-u64 UARTDevice::read(u64 offset, size_t size) {
+u64 UARTDevice::read(u64 offset, size_t) {
     if (offset == uartDR) {
-        if (count = 0) {
+        if (count == 0) {
             return 0;
         }
 
@@ -35,7 +35,7 @@ u64 UARTDevice::read(u64 offset, size_t size) {
     return 0;
 }
 
-void UARTDevice::write(u64 offset, u64 val, size_t size) {
+void UARTDevice::write(u64 offset, u64 val, size_t) {
     if (offset == 0x00) {
         out.put(static_cast<char>(val));
         out.flush();

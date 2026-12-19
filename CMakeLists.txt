@@ -12,16 +12,18 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(armulator PRIVATE
         -fcontracts
         -fcontract-evaluation-semantic=enforce
-    )
-endif()
-
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(armulator PRIVATE
-        -fcontracts
-        -fcontract-evaluation-semantic=enforce
+        -Wall
+        -Wextra
+        -Wpedantic
     )
     target_link_options(armulator PRIVATE
         -fcontracts
+    )
+else()
+    target_compile_options(armulator PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
     )
 endif()
 

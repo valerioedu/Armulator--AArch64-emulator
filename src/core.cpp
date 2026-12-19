@@ -324,6 +324,7 @@ ExecutionStatus Core::executeArithmetic(u32 raw) {
 }
 
 ExecutionStatus Core::executeBitfield(u32 raw) {
+    (void)raw;
     return ExecutionStatus::Fail;
 }
 
@@ -399,10 +400,12 @@ ExecutionStatus Core::executeSystem(u32 raw) {
 }
 
 ExecutionStatus Core::executeSIMD(u32 raw) {
+    (void)raw;
     return ExecutionStatus::Fail;
 }
 
 ExecutionStatus Core::executeCSelection(u32 raw) {
+    (void)raw;
     return ExecutionStatus::Fail;
 }
 

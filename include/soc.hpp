@@ -22,6 +22,7 @@ public:
 #endif
     void execute();
     void dumpMemory(size_t start, size_t end) const;
+    void insert(char c);
 };
 
 #endif

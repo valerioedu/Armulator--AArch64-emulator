@@ -47,7 +47,7 @@ struct RawTerminal {
     }
 };
 
-void inputLoop(stop_token stoken, atomic_bool &quitRequested) {
+void inputLoop(stop_token stoken, atomic_bool &quitRequested, SoC& soc) {
     pollfd pfd{STDIN_FILENO, POLLIN, 0};
 
     while (!stoken.stop_requested()) {
@@ -58,6 +58,8 @@ void inputLoop(stop_token stoken, atomic_bool &quitRequested) {
                 quitRequested.store(true);
                 break;
             }
+
+            soc.insert(c);
         }
     }
 }
@@ -73,10 +75,10 @@ void parseArguments(int argc, char *argv[], ifstream& stream) {
 
 int main(int argc, char *argv[]) {
     RawTerminal rt{};
-    jthread t{inputLoop, ref(quitRequested)};
     ifstream stream;
     parseArguments(argc, argv, stream);
     SoC soc{stream};
+    jthread t{inputLoop, ref(quitRequested), ref(soc)};
     soc.execute();
     return 0;
 }
