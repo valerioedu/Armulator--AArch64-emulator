@@ -16,10 +16,17 @@ def main():
             executable.unlink()
 
     build_dir.mkdir()
+    args = ["cmake", ".."]
+    if shutil.which("g++-16") is not None:
+        args.append("-DCMAKE_CXX_COMPILER=g++-16")
+
     if "--log" in sys.argv[1:]:
-        subprocess.run(["cmake", "..", "-DLOGGING=ON", "-DCMAKE_CXX_COMPILER=g++-16"], cwd=build_dir, text=True, check=True)
-    else:
-        subprocess.run(["cmake", "..", "-DCMAKE_CXX_COMPILER=g++-16"], cwd=build_dir, text=True, check=True)
+        args.append("-DLOGGING=ON")
+
+    if "--benchmark" in sys.argv[1:]:
+        args.append("-DBENCHMARK=ON")
+
+    subprocess.run(args, cwd=build_dir, text=True, check=True)
     subprocess.run(["cmake", "--build", "."], cwd=build_dir, text=True, check=True)
 
     built_executable = build_dir / "armulator"

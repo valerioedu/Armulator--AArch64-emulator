@@ -46,7 +46,7 @@ private:
     ExecutionStatus executeSIMD(u32 raw);
     ExecutionStatus executeCSelection(u32 raw);
 
-    u64 currentPhysicalTicks() const;
+    u128 currentPhysicalTicks() const;
 
 public:
     std::array<GPRegister, 32> regs;

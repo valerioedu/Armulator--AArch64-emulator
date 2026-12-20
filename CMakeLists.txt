@@ -53,7 +53,12 @@ else()
 endif()
 
 option(LOGGING "Enable register logging" OFF)
+option(BENCHMARK "Enable benchmarking" OFF)
 
 if(LOGGING)
     target_compile_definitions(armulator PRIVATE LOGGING)
+endif()
+
+if(BENCHMARK)
+    target_compile_definitions(armulator PRIVATE BENCHMARK)
 endif()

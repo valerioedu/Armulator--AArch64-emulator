@@ -335,10 +335,10 @@ ExecutionStatus Core::executeSystem(u32 raw) {
         u32 rt = extractBits(raw, 4, 0);
 
         if (isRead) {
-            u64 val = 0;
+            u128 val = 0;
             switch (sysReg) {
                 case 0xDF00:
-                    val = cntfrqEl0;
+                    val = static_cast<u128>(cntfrqEl0);
                     break;
 
                 case 0xDF01:
@@ -352,15 +352,15 @@ ExecutionStatus Core::executeSystem(u32 raw) {
                         cntpCtlEl0 &= ~(1ULL << 2);
                     }
 
-                    val = cntpCtlEl0;
+                    val = static_cast<u128>(cntpCtlEl0);
                     break;
 
                 case 0xDF20:
-                    val = static_cast<u64>(static_cast<i64>(cntpCvalEl0 - currentPhysicalTicks()));
+                    val = static_cast<u128>(static_cast<i128>(cntpCvalEl0 - currentPhysicalTicks()));
                     break;
 
                 case 0xDF22:
-                    val = cntpCvalEl0;
+                    val = static_cast<u128>(cntpCvalEl0);
                     break;
 
                 default:
@@ -483,8 +483,8 @@ void Core::dumpMemory(size_t start, size_t end) const {
     memoryBus.dumpMemory(start, end);
 }
 
-u64 Core::currentPhysicalTicks() const {
+u128 Core::currentPhysicalTicks() const {
     auto now = chrono::steady_clock::now();
     auto elapsedNs = chrono::duration_cast<std::chrono::nanoseconds>(now - bootTime).count();
-    return (static_cast<u64>(elapsedNs) * timerHzFreq / 1'000'000'000ULL);
+    return (static_cast<u128>(elapsedNs) * timerHzFreq / 1'000'000'000ULL);
 }

@@ -27,7 +27,7 @@ void SoC::execute() {
     extern atomic_bool quitRequested;
     ExecutionStatus status{ExecutionStatus::Success};
 
-#ifdef LOGGING
+#ifdef BENCHMARK
     int idx = 0;
     auto start = chrono::steady_clock::now();
 #endif
@@ -45,12 +45,12 @@ void SoC::execute() {
             }
         }
 
-#ifdef LOGGING
+#ifdef BENCHMARK
         idx++;
 #endif
     }
 
-#ifdef LOGGING
+#ifdef BENCHMARK
     auto end = chrono::steady_clock::now();
     auto duration = chrono::duration_cast<chrono::milliseconds>(end - start);
     string freq = "kHz";

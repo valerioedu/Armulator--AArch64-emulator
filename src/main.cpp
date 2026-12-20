@@ -54,12 +54,15 @@ void inputLoop(stop_token stoken, atomic_bool &quitRequested, SoC& soc) {
         int ret = poll(&pfd, 1, 100);
         if (ret > 0 && (pfd.revents & POLLIN)) {
             char c = 0;
-            if (read(STDIN_FILENO, &c, 1) > 0 && (c == 'q' || c == 'Q')) {
+            ssize_t r = read(STDIN_FILENO, &c, 1);
+            if (r > 0 && (c == 'q' || c == 'Q')) [[unlikely]] {
                 quitRequested.store(true);
                 break;
             }
 
-            soc.insert(c);
+            if (r > 0) {
+                soc.insert(c);
+            }
         }
     }
 }
