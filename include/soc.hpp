@@ -4,6 +4,7 @@
 #include <vector>
 #include <core.hpp>
 #include <memorybus.hpp>
+#include <interrupt.hpp>
 #include <atomic>
 #include <fstream>
 
@@ -13,6 +14,7 @@ private:
     std::ifstream& _stream;
     MemoryBus memBus;
     std::shared_ptr<UARTDevice> uart = std::make_shared<UARTDevice>();
+    GIC gic;
 
 public:
 #if __cplusplus > 202400L

@@ -14,7 +14,10 @@ loop:
     b loop
 
 done:
-    b .
+    mov x0, #0x09000000
+    ldrb w2, [x0]
+    strb w2, [x0]
+    b done
 
 msg:
     .asciz "Hello World!\n"

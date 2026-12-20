@@ -6,6 +6,7 @@
 #include <memorybus.hpp>
 #include <array>
 #include <chrono>
+#include <interrupt.hpp>
 
 using GPRegister = Register<u64>;
 
@@ -25,6 +26,8 @@ private:
     u64 cntpCvalEl0 = 0;
     std::chrono::steady_clock::time_point bootTime = std::chrono::steady_clock::now();
     MemoryBus& memoryBus;
+    GIC& gic;
+
     enum class ExceptionLevel {
         EL0,
         EL1,
@@ -48,6 +51,12 @@ private:
 
     u128 currentPhysicalTicks() const;
 
+    [[nodiscard("Check succesful Handling")]]
+    bool handleIRQs();
+
+    [[nodiscard("Check succesful Handling")]]
+    bool handleFIQs();
+
 public:
     std::array<GPRegister, 32> regs;
     SpecialRegister pc{33, "pc", 0};
@@ -59,7 +68,7 @@ public:
     SpecialRegister ESR_EL[3]{{33, "ESR_EL1", 0}, {33, "ESR_EL2", 0}, {33, "ESR_EL3", 0}};
     SpecialRegister SPSR_EL[3]{{33, "SPSR_EL1", 0}, {33, "SPSR_EL2", 0}, {33, "SPSR_EL3", 0}};
     
-    Core(MemoryBus& memBus);
+    Core(MemoryBus& memBus, GIC& g);
 
     template <typename T>
     T read(u64 addr) const {

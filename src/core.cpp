@@ -5,7 +5,63 @@
 
 using namespace std;
 
-Core::Core(MemoryBus& memBus) : memoryBus(memBus) {
+static u32 computeAddSubNZCV(bool sf, bool op, u64 a, u64 b, u64 res) {
+    u32 nzcv = 0;
+    if (sf) {
+        bool carry = op ? (a >= b) : (res < a);
+        bool overflow = op
+            ? (((static_cast<i64>(a) ^ static_cast<i64>(b)) &
+                (static_cast<i64>(a) ^ static_cast<i64>(res))) < 0)
+            : (((static_cast<i64>(a) ^ static_cast<i64>(res)) &
+                (static_cast<i64>(b) ^ static_cast<i64>(res))) < 0);
+
+        if ((res >> 63) & 1) {
+            nzcv |= (1u << 31);
+        }
+
+        if (res == 0) {
+            nzcv |= (1u << 30);
+        }
+
+        if (carry) {
+            nzcv |= (1u << 29);
+        }
+
+        if (overflow) {
+            nzcv |= (1u << 28);
+        }
+    } else {
+        u32 a32 = static_cast<u32>(a);
+        u32 b32 = static_cast<u32>(b);
+        u32 r32 = static_cast<u32>(res);
+        bool carry = op ? (a32 >= b32) : (r32 < a32);
+        bool overflow = op
+            ? (((static_cast<i32>(a32) ^ static_cast<i32>(b32)) &
+                (static_cast<i32>(a32) ^ static_cast<i32>(r32))) < 0)
+            : (((static_cast<i32>(a32) ^ static_cast<i32>(r32)) &
+                (static_cast<i32>(b32) ^ static_cast<i32>(r32))) < 0);
+
+        if ((r32 >> 31) & 1) {
+            nzcv |= (1u << 31);
+        }
+
+        if (r32 == 0) {
+            nzcv |= (1u << 30);
+        }
+
+        if (carry) {
+            nzcv |= (1u << 29);
+        }
+
+        if (overflow) {
+            nzcv |= (1u << 28);
+        }
+    }
+
+    return nzcv;
+}
+
+Core::Core(MemoryBus& memBus, GIC& g) : memoryBus(memBus), gic(g) {
     for (u8 i{0}; i < 32; i++) {
         regs[i] = GPRegister{i, 0};
     }
@@ -77,7 +133,6 @@ bool Core::checkCondition(u32 cond) const {
     return result;
 }
 
-
 ExecutionStatus Core::executeBranch(u32 raw) {
     if (extractBits(raw, 30, 26) == 0b00101) {
         u32 op = extractBits(raw, 31, 31);
@@ -119,10 +174,10 @@ ExecutionStatus Core::executeLoadStore(u32 raw) {
         u32 rn = extractBits(raw, 9, 5);
         u32 rt = extractBits(raw, 4, 0);
 
-        if (opc <= 1) {
-            u32 offset = imm12 << size;
-            u64 addr = getReg(rn, true) + offset;
+        u64 offset = static_cast<u64>(imm12) << size;
+        u64 addr = getReg(rn, true) + offset;
 
+        if (opc <= 1) {
             if (opc == 1) {
                 u64 r{};
                 if (size == 3) [[likely]] {
@@ -148,6 +203,30 @@ ExecutionStatus Core::executeLoadStore(u32 raw) {
                     write<u8>(addr, static_cast<u8>(rtVal));
                 }
             }
+        } else if (opc == 2 || opc == 3) {
+            if (size == 3 || (size == 2 && opc == 3)) {
+                return ExecutionStatus::Fail;
+            }
+
+            u64 r = 0;
+            if (size == 0) {
+                u8 rawByte = read<u8>(addr);
+                i64 sext = signExtend(rawByte, 8);
+                r = (opc == 2) ? static_cast<u64>(sext)
+                               : (static_cast<u64>(sext) & 0xFFFF'FFFFULL);
+            } else if (size == 1) {
+                u16 rawHalf = read<u16>(addr);
+                i64 sext = signExtend(rawHalf, 16);
+                r = (opc == 2) ? static_cast<u64>(sext)
+                               : (static_cast<u64>(sext) & 0xFFFF'FFFFULL);
+            } else if (size == 2) {
+                u32 rawWord = read<u32>(addr);
+                r = static_cast<u64>(signExtend(rawWord, 32));
+            }
+
+            setReg(rt, r, false);
+        } else {
+            return ExecutionStatus::Fail;
         }
 
         pc.setValue(pc.getValue() + 4);
@@ -199,86 +278,46 @@ ExecutionStatus Core::executeMove(u32 raw) {
 ExecutionStatus Core::executeArithmetic(u32 raw) {
     if (extractBits(raw, 28, 23) == 0b100010) {
         bool sf = extractBits(raw, 31, 31) == 1;
-        u32 op = extractBits(raw, 30, 30);
-        u32 s = extractBits(raw, 29, 29);
+        bool op = extractBits(raw, 30, 30) == 1;
+        bool s = extractBits(raw, 29, 29) == 1;
         u32 shift = extractBits(raw, 22, 22) * 12;
-        u64 imm12 = extractBits(raw, 21, 10) << shift;
+        u64 imm12 = static_cast<u64>(extractBits(raw, 21, 10)) << shift;
         u32 rn = extractBits(raw, 9, 5);
         u32 rd = extractBits(raw, 4, 0);
 
         u64 rnVal = getReg(rn, true);
-        bool rdIsSp = (s == 0);
-
-        if (op == 1 && s == 1 && rd == 31) {
-            u32 value = 0;
-            if (sf) {
-                u64 res = rnVal - imm12;
-                if ((res >> 63) & 1) {
-                    value |= (1u << 31);
-                }
-
-                if (res == 0) {
-                    value |= (1u << 30);
-                }
-
-                if (rnVal >= imm12) {
-                    value |= (1u << 29);
-                }
-
-                if (((static_cast<i64>(rnVal) ^ static_cast<i64>(imm12)) & (static_cast<i64>(rnVal) ^ static_cast<i64>(res))) < 0) {
-                    value |= (1u << 28);
-                }
-            } else {
-                u32 rnVal32 = static_cast<u32>(rnVal);
-                u32 imm12_32 = static_cast<u32>(imm12);
-                u32 res = rnVal32 - imm12_32;
-                if ((res >> 31) & 1) {
-                    value |= (1u << 31);
-                }
-
-                if (res == 0) {
-                    value |= (1u << 30);
-                }
-
-                if (rnVal32 >= imm12_32) {
-                    value |= (1u << 29);
-                }
-
-                if (((int32_t(rnVal32) ^ int32_t(imm12_32)) & (int32_t(rnVal32) ^ int32_t(res))) < 0) {
-                    value |= (1u << 28);
-                }
-            }
-
-            NZCV.setValue(value);
-            pc.setValue(pc.getValue() + 4);
-            return ExecutionStatus::Success;
-        }
-
-        u64 res = (op == 1) ? (rnVal - imm12) : (rnVal + imm12);
+        u64 res = op ? (rnVal - imm12) : (rnVal + imm12);
         if (!sf) [[unlikely]] {
             res &= 0xFFFF'FFFFULL;
         }
 
-        setReg(rd, res, rdIsSp);
+        if (s) {
+            NZCV.setValue(computeAddSubNZCV(sf, op, rnVal, imm12, res));
+            if (rd != 31) {
+                setReg(rd, res, false);
+            }
+        } else {
+            setReg(rd, res, true);
+        }
 
         pc.setValue(pc.getValue() + 4);
         return ExecutionStatus::Success;
     }
 
     if (extractBits(raw, 28, 24) == 0b01011 && extractBits(raw, 21, 21) == 0) {
-		u32 shift = extractBits(raw, 23, 22);
-		u32 imm6 = extractBits(raw, 15, 10);
-		bool sf = (extractBits(raw, 31, 31) == 1);
+        u32 shift = extractBits(raw, 23, 22);
+        u32 imm6 = extractBits(raw, 15, 10);
+        bool sf = (extractBits(raw, 31, 31) == 1);
 
-		if (shift == 0b11 || (!sf && imm6 >= 32)) {
+        if (shift == 0b11 || (!sf && imm6 >= 32)) {
             return ExecutionStatus::Fail;
-		}
+        }
 
-		bool op = (extractBits(raw, 30, 30) == 1);
-		bool s = (extractBits(raw, 29, 29) == 1);
-		u32 rm = extractBits(raw, 20, 16);
-		u32 rn = extractBits(raw, 9, 5);
-		u32 rd = extractBits(raw, 4, 0);
+        bool op = (extractBits(raw, 30, 30) == 1);
+        bool s = (extractBits(raw, 29, 29) == 1);
+        u32 rm = extractBits(raw, 20, 16);
+        u32 rn = extractBits(raw, 9, 5);
+        u32 rd = extractBits(raw, 4, 0);
 
         auto shiftOperand = [&](u64 val) -> u64 {
             if (imm6 == 0) {
@@ -305,76 +344,17 @@ ExecutionStatus Core::executeArithmetic(u32 raw) {
 
         u64 rnVal = getReg(rn, false);
         u64 rmVal = shiftOperand(getReg(rm, false));
+        u64 res = op ? (rnVal - rmVal) : (rnVal + rmVal);
+        if (!sf) {
+            res &= 0xFFFF'FFFFULL;
+        }
 
         if (s) {
-            u32 nzcv = 0;
-            if (sf) {
-                u64 res = op ? (rnVal - rmVal) : (rnVal + rmVal);
-                bool carry = op ? (rnVal >= rmVal) : (res < rnVal);
-                bool overflow = op
-                    ? (((static_cast<i64>(rnVal) ^ static_cast<i64>(rmVal)) &
-                        (static_cast<i64>(rnVal) ^ static_cast<i64>(res))) < 0)
-                    : (((static_cast<i64>(rnVal) ^ static_cast<i64>(res)) &
-                        (static_cast<i64>(rmVal) ^ static_cast<i64>(res))) < 0);
-
-                if ((res >> 63) & 1) {
-                    nzcv |= (1u << 31);
-                }
-
-                if (res == 0) {
-                    nzcv |= (1u << 30);
-                }
-
-                if (carry) {
-                    nzcv |= (1u << 29);
-                }
-
-                if (overflow) {
-                    nzcv |= (1u << 28);
-                }
-
-                NZCV.setValue(nzcv);
-                if (rd != 31) {
-                    setReg(rd, res, false);
-                }
-            } else {
-                u32 a = static_cast<u32>(rnVal);
-                u32 b = static_cast<u32>(rmVal);
-                u32 res = op ? (a - b) : (a + b);
-                bool carry = op ? (a >= b) : (res < a);
-                bool overflow = op
-                    ? (((static_cast<i32>(a) ^ static_cast<i32>(b)) &
-                        (static_cast<i32>(a) ^ static_cast<i32>(res))) < 0)
-                    : (((static_cast<i32>(a) ^ static_cast<i32>(res)) &
-                        (static_cast<i32>(b) ^ static_cast<i32>(res))) < 0);
-
-                if ((res >> 31) & 1) {
-                    nzcv |= (1u << 31);
-                }
-
-                if (res == 0) {
-                    nzcv |= (1u << 30);
-                }
-
-                if (carry) {
-                    nzcv |= (1u << 29);
-                }
-
-                if (overflow) {
-                    nzcv |= (1u << 28);
-                }
-
-                NZCV.setValue(nzcv);
-                if (rd != 31) {
-                    setReg(rd, res, false);
-                }
+            NZCV.setValue(computeAddSubNZCV(sf, op, rnVal, rmVal, res));
+            if (rd != 31) {
+                setReg(rd, res, false);
             }
         } else {
-            u64 res = op ? (rnVal - rmVal) : (rnVal + rmVal);
-            if (!sf) {
-                res &= 0xFFFF'FFFFULL;
-            }
-
             setReg(rd, res, false);
         }
 
@@ -456,7 +436,7 @@ ExecutionStatus Core::executeSystem(u32 raw) {
                 case 0xDF00:
                     cntfrqEl0 = val;
                     break;
-                
+
                 case 0xDF21:
                     cntpCtlEl0 = (val & 0b11);
                     break;
@@ -540,7 +520,34 @@ ExecutionStatus Core::execute() {
             return executeSIMD(raw);
     }
 
+    u64 daif = DAIF.getValue();
+    if (!(daif & (1u << 7))) {
+        if (!handleIRQs()) {
+
+        }
+    }
+
+    if (!(daif & (1u << 8))) {
+        if (!handleFIQs()) {
+
+        }
+    }
+
     return ExecutionStatus::Fail;
+}
+
+bool Core::handleIRQs() {
+    for (auto& irq : gic.irqs) {
+        if (irq.pending && irq.targetList & (1 << idx)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool Core::handleFIQs() {
+    return false;
 }
 
 void Core::dumpRegisters() const {

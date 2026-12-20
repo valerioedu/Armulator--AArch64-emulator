@@ -6,11 +6,11 @@ using namespace std;
 #if __cplusplus > 202400L
 SoC::SoC(ifstream& stream, u8 numCores, size_t memSize) pre(numCores > 0) : _stream(stream), memBus{memSize} {
 #else
-SoC::SoC(ifstream& stream, u8 numCores, size_t memSize) : _stream(stream), memBus{memSize} {
+SoC::SoC(ifstream& stream, u8 numCores, size_t memSize) : _stream(stream), memBus{memSize}, gic{} {
 #endif
     cores.reserve(numCores);
     for (u8 i{0}; i < numCores; i++) {
-        cores.emplace_back(memBus);
+        cores.emplace_back(memBus, gic);
     }
 
     size_t bytesLoaded = memBus.loadBinary(_stream, memOffset);
