@@ -14,10 +14,13 @@ loop:
     b loop
 
 done:
-    mov x0, #0x09000000
-    ldrb w2, [x0]
-    strb w2, [x0]
-    b done
+echo_loop:
+    ldr  w1, [x0, #0x18]
+    cmp  w1, #0x90
+    b.eq echo_loop
+    ldrb w1, [x0]
+    strb w1, [x0]
+    b    echo_loop
 
 msg:
     .asciz "Hello World!\n"

@@ -43,8 +43,10 @@ u64 UARTDevice::read(u64 offset, size_t) {
 
 void UARTDevice::write(u64 offset, u64 val, size_t) {
     if (offset == uartDR) {
+        lock.acquire();
         out.put(static_cast<char>(val));
         out.flush();
+        lock.release();
     }
 }
 

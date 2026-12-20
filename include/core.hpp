@@ -6,6 +6,7 @@
 #include <memorybus.hpp>
 #include <array>
 #include <chrono>
+#include <thread>
 #include <interrupt.hpp>
 
 using GPRegister = Register<u64>;
@@ -67,7 +68,9 @@ public:
     SpecialRegister ELR_EL[3]{{33, "ELR_EL1", 0}, {33, "ELR_EL2", 0}, {33, "ELR_EL3", 0}};
     SpecialRegister ESR_EL[3]{{33, "ESR_EL1", 0}, {33, "ESR_EL2", 0}, {33, "ESR_EL3", 0}};
     SpecialRegister SPSR_EL[3]{{33, "SPSR_EL1", 0}, {33, "SPSR_EL2", 0}, {33, "SPSR_EL3", 0}};
-    
+
+    u128 instructionsCount = 0;
+
     Core(MemoryBus& memBus, GIC& g);
 
     template <typename T>
@@ -85,6 +88,9 @@ public:
 
     [[nodiscard("Check successful Execution")]]
     ExecutionStatus execute();
+
+    [[nodiscard("Check successful Execution")]]
+    ExecutionStatus coreLoop(std::stop_token stoken);
 
     void dumpRegisters() const;
     void dumpMemory(size_t start = 0, size_t end = size_t(-1)) const;

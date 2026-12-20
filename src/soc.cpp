@@ -4,7 +4,7 @@
 using namespace std;
 
 #if __cplusplus > 202400L
-SoC::SoC(ifstream& stream, u8 numCores, size_t memSize) pre(numCores > 0) : _stream(stream), memBus{memSize} {
+SoC::SoC(ifstream& stream, u8 numCores, size_t memSize) pre(numCores > 0) : _stream(stream), memBus{memSize}, gic{} {
 #else
 SoC::SoC(ifstream& stream, u8 numCores, size_t memSize) : _stream(stream), memBus{memSize}, gic{} {
 #endif
@@ -25,45 +25,56 @@ SoC::SoC(ifstream& stream, u8 numCores, size_t memSize) : _stream(stream), memBu
 
 void SoC::execute() {
     extern atomic_bool quitRequested;
-    ExecutionStatus status{ExecutionStatus::Success};
+    stop_source stopSource;
+    atomic<bool> fail{false};
+    vector<jthread> threads;
+    threads.reserve(cores.size());
 
 #ifdef BENCHMARK
-    int idx = 0;
     auto start = chrono::steady_clock::now();
 #endif
-    while (!quitRequested.load(memory_order_relaxed) && status == ExecutionStatus::Success) {
-        for (size_t i{0}; i < cores.size(); i++) {
-            status = cores[i].execute();
 
-#ifdef LOGGING
-            cores[i].dumpRegisters();
-#endif
-
-            if (status == ExecutionStatus::Fail) {
-                std::println("\nUnsuccessful Execution, exiting...\n");
-                break;
+    for (Core& core : cores) {
+        threads.emplace_back([&core, stoken = stopSource.get_token(), &stopSource, &fail]() {
+            if (core.coreLoop(stoken) == ExecutionStatus::Fail) {
+                fail.store(true, memory_order_relaxed);
+                stopSource.request_stop();
             }
+        });
+    }
+
+    while (!stopSource.stop_requested()) {
+        if (quitRequested.load(memory_order_relaxed)) {
+            stopSource.request_stop();
+            break;
         }
 
-#ifdef BENCHMARK
-        idx++;
-#endif
+        this_thread::sleep_for(chrono::milliseconds(10));
     }
+
+    threads.clear();
 
 #ifdef BENCHMARK
     auto end = chrono::steady_clock::now();
-    auto duration = chrono::duration_cast<chrono::milliseconds>(end - start);
-    string freq = "kHz";
-    int amount = duration.count();
-    if (duration.count() > 1000000) {
-        freq = "GHz";
-        amount *= 1000000;
-    } else if (duration.count() > 1000) {
-        freq = "MHz";
-        amount *= 1000;
+    double secs = chrono::duration<double>(end - start).count();
+
+    u128 totalInsts = 0;
+    for (const auto& core : cores) {
+        totalInsts += core.instructionsCount;
     }
 
-    println("Instructions executed: {}\nTime passed: {}ms\nInstructions rate: {}{}", idx, duration.count(), idx / amount, freq);
+    double rate = (secs > 0.0) ? (static_cast<double>(totalInsts) / secs) : 0.0;
+    string_view unit = "Hz";
+    if (rate >= 1e9) {
+        rate /= 1e9; unit = "GHz";
+    } else if (rate >= 1e6) {
+        rate /= 1e6; unit = "MHz";
+    } else if (rate >= 1e3) {
+        rate /= 1e3; unit = "kHz";
+    }
+
+    println("Instructions executed: {}\nTime passed: {:.3f}ms\nInstructions rate: {:.2f} {}",
+            totalInsts, secs * 1000.0, rate, unit);
 #endif
 }
 

@@ -15,15 +15,23 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         -Wall
         -Wextra
         -Wpedantic
+        -O3
+        -flto=auto
+        -march=native
     )
     target_link_options(armulator PRIVATE
         -fcontracts
+        -flto=auto
+        -march=native
     )
 else()
     target_compile_options(armulator PRIVATE
         -Wall
         -Wextra
         -Wpedantic
+        -O3
+        -flto=auto
+        -march=native
     )
 endif()
 

@@ -520,25 +520,12 @@ ExecutionStatus Core::execute() {
             return executeSIMD(raw);
     }
 
-    u64 daif = DAIF.getValue();
-    if (!(daif & (1u << 7))) {
-        if (!handleIRQs()) {
-
-        }
-    }
-
-    if (!(daif & (1u << 8))) {
-        if (!handleFIQs()) {
-
-        }
-    }
-
     return ExecutionStatus::Fail;
 }
 
 bool Core::handleIRQs() {
     for (auto& irq : gic.irqs) {
-        if (irq.pending && irq.targetList & (1 << idx)) {
+        if (irq.pending && irq.targetList & (1u << (coreID - 1))) {
             return true;
         }
     }
@@ -576,4 +563,42 @@ u128 Core::currentPhysicalTicks() const {
     auto now = chrono::steady_clock::now();
     auto elapsedNs = chrono::duration_cast<std::chrono::nanoseconds>(now - bootTime).count();
     return (static_cast<u128>(elapsedNs) * timerHzFreq / 1'000'000'000ULL);
+}
+
+ExecutionStatus Core::coreLoop(stop_token stoken) {
+    ExecutionStatus ret;
+
+    do {
+        ret = execute();
+        if (ret == ExecutionStatus::Fail) [[unlikely]] {
+            break;
+        }
+
+#ifdef LOGGING
+        dumpRegisters();
+#endif
+
+        instructionsCount++;
+
+        if ((instructionsCount & 0x3FF) == 0) [[unlikely]] {
+            if (stoken.stop_requested()) {
+                break;
+            }
+
+            u64 daif = DAIF.getValue();
+            if (!(daif & (1u << 7))) {
+                if (!handleIRQs()) {
+
+                }
+            }
+
+            if (!(daif & (1u << 6))) {
+                if (!handleFIQs()) {
+
+                }
+            }
+        }
+    } while (true);
+
+    return ret;
 }
