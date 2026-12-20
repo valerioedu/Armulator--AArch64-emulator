@@ -38,6 +38,7 @@ struct RawTerminal {
 
             termios raw = oldTerm;
             raw.c_lflag &= ~(ICANON | ECHO);
+            raw.c_iflag &= ~(IXON | IXOFF);
             tcsetattr(STDIN_FILENO, TCSANOW, &raw);
         }
     }
@@ -55,7 +56,7 @@ void inputLoop(stop_token stoken, atomic_bool &quitRequested, SoC& soc) {
         if (ret > 0 && (pfd.revents & POLLIN)) {
             char c = 0;
             ssize_t r = read(STDIN_FILENO, &c, 1);
-            if (r > 0 && (c == 'q' || c == 'Q')) [[unlikely]] {
+            if (r > 0 && static_cast<int>(c) == 17) [[unlikely]] {
                 quitRequested.store(true);
                 break;
             }

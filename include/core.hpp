@@ -70,6 +70,7 @@ public:
     SpecialRegister SPSR_EL[3]{{33, "SPSR_EL1", 0}, {33, "SPSR_EL2", 0}, {33, "SPSR_EL3", 0}};
 
     u128 instructionsCount = 0;
+    bool breakFlag = false;
 
     Core(MemoryBus& memBus, GIC& g);
 

@@ -569,6 +569,12 @@ ExecutionStatus Core::coreLoop(stop_token stoken) {
     ExecutionStatus ret;
 
     do {
+        if (breakFlag) [[unlikely]] {
+            while (breakFlag) {
+                this_thread::yield();
+            }
+        }
+
         ret = execute();
         if (ret == ExecutionStatus::Fail) [[unlikely]] {
             break;
