@@ -275,25 +275,107 @@ ExecutionStatus Core::executeArithmetic(u32 raw) {
 		}
 
 		bool op = (extractBits(raw, 30, 30) == 1);
-		bool s = (extractBits(raw, 29, 29));
+		bool s = (extractBits(raw, 29, 29) == 1);
 		u32 rm = extractBits(raw, 20, 16);
 		u32 rn = extractBits(raw, 9, 5);
 		u32 rd = extractBits(raw, 4, 0);
 
-        if (op) {
-            if (s) {
+        auto shiftOperand = [&](u64 val) -> u64 {
+            if (imm6 == 0) {
+                return sf ? val : (val & 0xFFFF'FFFFULL);
+            }
 
+            if (sf) {
+                switch (shift) {
+                    case 0b00: return val << imm6;
+                    case 0b01: return val >> imm6;
+                    case 0b10: return static_cast<u64>(static_cast<i64>(val) >> imm6);
+                    default:   return 0;
+                }
             } else {
-                u64 value = getReg(rn) - getReg(rm);
-                setReg(rd, value);
+                u32 v32 = static_cast<u32>(val);
+                switch (shift) {
+                    case 0b00: return v32 << imm6;
+                    case 0b01: return v32 >> imm6;
+                    case 0b10: return static_cast<u32>(static_cast<i32>(v32) >> imm6);
+                    default:   return 0;
+                }
+            }
+        };
+
+        u64 rnVal = getReg(rn, false);
+        u64 rmVal = shiftOperand(getReg(rm, false));
+
+        if (s) {
+            u32 nzcv = 0;
+            if (sf) {
+                u64 res = op ? (rnVal - rmVal) : (rnVal + rmVal);
+                bool carry = op ? (rnVal >= rmVal) : (res < rnVal);
+                bool overflow = op
+                    ? (((static_cast<i64>(rnVal) ^ static_cast<i64>(rmVal)) &
+                        (static_cast<i64>(rnVal) ^ static_cast<i64>(res))) < 0)
+                    : (((static_cast<i64>(rnVal) ^ static_cast<i64>(res)) &
+                        (static_cast<i64>(rmVal) ^ static_cast<i64>(res))) < 0);
+
+                if ((res >> 63) & 1) {
+                    nzcv |= (1u << 31);
+                }
+
+                if (res == 0) {
+                    nzcv |= (1u << 30);
+                }
+
+                if (carry) {
+                    nzcv |= (1u << 29);
+                }
+
+                if (overflow) {
+                    nzcv |= (1u << 28);
+                }
+
+                NZCV.setValue(nzcv);
+                if (rd != 31) {
+                    setReg(rd, res, false);
+                }
+            } else {
+                u32 a = static_cast<u32>(rnVal);
+                u32 b = static_cast<u32>(rmVal);
+                u32 res = op ? (a - b) : (a + b);
+                bool carry = op ? (a >= b) : (res < a);
+                bool overflow = op
+                    ? (((static_cast<i32>(a) ^ static_cast<i32>(b)) &
+                        (static_cast<i32>(a) ^ static_cast<i32>(res))) < 0)
+                    : (((static_cast<i32>(a) ^ static_cast<i32>(res)) &
+                        (static_cast<i32>(b) ^ static_cast<i32>(res))) < 0);
+
+                if ((res >> 31) & 1) {
+                    nzcv |= (1u << 31);
+                }
+
+                if (res == 0) {
+                    nzcv |= (1u << 30);
+                }
+
+                if (carry) {
+                    nzcv |= (1u << 29);
+                }
+
+                if (overflow) {
+                    nzcv |= (1u << 28);
+                }
+
+                NZCV.setValue(nzcv);
+                if (rd != 31) {
+                    setReg(rd, res, false);
+                }
             }
         } else {
-            if (s) {
-
-            } else {
-                u64 value = getReg(rn) + getReg(rm);
-                setReg(rd, value);
+            u64 res = op ? (rnVal - rmVal) : (rnVal + rmVal);
+            if (!sf) {
+                res &= 0xFFFF'FFFFULL;
             }
+
+            setReg(rd, res, false);
         }
 
         pc.setValue(pc.getValue() + 4);
