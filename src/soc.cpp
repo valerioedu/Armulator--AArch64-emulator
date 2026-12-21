@@ -15,12 +15,14 @@ SoC::SoC(ifstream& stream, u8 numCores, size_t memSize) : _stream(stream), memBu
 
     size_t bytesLoaded = memBus.loadBinary(_stream, memOffset);
     if (bytesLoaded == 0) {
-        println(stderr, "Warning: No binary loaded into memory. Press 'q' to quit.");
+        println(stderr, "Warning: No binary loaded into memory. Press 'Ctrl+Q' to quit.");
+    } else {
+        println("Press 'Ctrl+Q' to quit. Press 'Ctrl+H' to halt.\n");
     }
 
     for (auto& core : cores) {
         core.pc.setValue(memOffset);
-        core.currentSP().setValue(memSize & ~0xFULL);
+        core.currentSP().setValue((memOffset + memSize) & ~0xFULL);
     }
 
     memBus.mapMMIO(uartAddr, 0x1000, uart);
