@@ -39,14 +39,11 @@ public:
         }
 
         T val{};
-        if (addr + sizeof(T) <= memory.size() && addr + sizeof(T) >= addr) [[likely]] {
-            memcpy(&val, &memory[addr], sizeof(T));
+        if (addr >= memOffset && (addr - memOffset + sizeof(T)) <= memory.size()) {
+            memcpy(&val, (&memory[addr - memOffset]), sizeof(T));
         } else {
-            if (addr >= memOffset && (addr - memOffset + sizeof(T)) <= memory.size()) {
-                memcpy(&val, (&memory[addr - memOffset]), sizeof(T));
-            } else {
-                val = static_cast<T>(-1);
-            }
+            //TODO: raise fault
+            val = static_cast<T>(-1);
         }
 
         return val;
@@ -61,9 +58,7 @@ public:
             return;
         }
 
-        if (addr + sizeof(T) <= memory.size() && addr + sizeof(T) >= addr) [[likely]] {
-            memcpy(&memory[addr], &val, sizeof(T));
-        } else if (addr >= memOffset && (addr - memOffset + sizeof(T)) <= memory.size()) {
+        if (addr >= memOffset && (addr - memOffset + sizeof(T)) <= memory.size()) {
             memcpy((&memory[addr - memOffset]), &val, sizeof(T));
         }
     }

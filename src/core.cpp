@@ -5,6 +5,8 @@
 
 using namespace std;
 
+static atomic<bool> haltFlag = false;
+
 static u32 computeAddSubNZCV(bool sf, bool op, u64 a, u64 b, u64 res) {
     u32 nzcv = 0;
     if (sf) {
@@ -59,6 +61,14 @@ static u32 computeAddSubNZCV(bool sf, bool op, u64 a, u64 b, u64 res) {
     }
 
     return nzcv;
+}
+
+void setHalt(bool value) {
+    haltFlag = value;
+}
+
+bool getHalt() {
+    return haltFlag.load(memory_order_relaxed);
 }
 
 Core::Core(MemoryBus& memBus, GIC& g) : memoryBus(memBus), gic(g) {
@@ -161,6 +171,81 @@ ExecutionStatus Core::executeBranch(u32 raw) {
         }
 
         return ExecutionStatus::Success;
+    }
+
+    if (extractBits(raw, 30, 25) == 0b011010) {
+        bool sf = extractBits(raw, 31, 31) == 1;
+        bool op = extractBits(raw, 24, 24) == 1;
+        u32 imm19 = extractBits(raw, 23, 5);
+        u32 rt = extractBits(raw, 4, 0);
+
+        i64 offset = signExtend(imm19, 19) * 4;
+        u64 target = static_cast<u64>(static_cast<i64>(pc.getValue()) + offset);
+        u64 rtVal = getReg(rt);
+        if (!sf) {
+            rtVal &= 0xFFFF'FFFFULL;
+        }
+
+        bool branchTaken = op ? (rtVal != 0) : (rtVal == 0);
+        pc.setValue(branchTaken ? target : pc.getValue() + 4);
+        return ExecutionStatus::Success;
+    }
+
+    if (extractBits(raw, 31, 25) == 0b1101011) {
+        u32 opc = extractBits(raw, 24, 21);
+        u32 op2 = extractBits(raw, 20, 16);
+        u32 op3 = extractBits(raw, 15, 10);
+        u32 rn = extractBits(raw, 9, 5);
+        u32 op4 = extractBits(raw, 4, 0);
+
+        if (op2 != 0b11111) [[unlikely]] {
+            return ExecutionStatus::Fail;
+        }
+
+        u64 rnVal = getReg(rn);
+        if (op3 == 0b000000 && op4 == 0b00000) [[likely]] {
+            switch (opc) {
+                case 0b0000:
+                    pc.setValue(rnVal);
+                    return ExecutionStatus::Success;
+
+                case 0b0001:
+                    setReg(30, pc.getValue() + 4);
+                    pc.setValue(rnVal);
+                    return ExecutionStatus::Success;
+                
+                case 0b0010:
+                    pc.setValue(rnVal);
+                    return ExecutionStatus::Success;
+
+                case 0b0100: {
+                    if (rn != 0b11111 || exceptionLevel == ExceptionLevel::EL0) {
+                        return ExecutionStatus::Fail;
+                    }
+
+                    size_t elIdx = to_underlying(exceptionLevel) - 1;
+                    u64 elr = ELR_EL[elIdx].getValue();
+                    u64 spsr = SPSR_EL[elIdx].getValue();
+                    u32 targetEl = (spsr >> 2) & 0b11;
+                    if (((spsr >> 4) & 1) || targetEl > static_cast<u32>(to_underlying(exceptionLevel))) {
+                        return ExecutionStatus::Fail;
+                    }
+
+                    NZCV.setValue(spsr & 0xF000'0000ULL);
+                    DAIF.setValue(spsr & 0x0000'03C0ULL);
+                    exceptionLevel = static_cast<ExceptionLevel>(targetEl);
+                    pc.setValue(elr);
+                    return ExecutionStatus::Success;
+                }
+
+                case 0b0101:
+                    return ExecutionStatus::Fail;
+            }
+        }
+
+        if (op3 == 0b000010 || op3 == 0b000011) {
+            return ExecutionStatus::Fail;
+        }
     }
 
     return ExecutionStatus::Fail;
@@ -507,8 +592,7 @@ ExecutionStatus Core::execute() {
 
         case 0b0101:
         case 0b1101: {
-            if (extractBits(raw, 28, 21) == 0b1101100 ||
-                extractBits(raw, 28, 21) == 0b0101100) {
+            if (extractBits(raw, 29, 21) == 0b011010100) {
                 return executeCSelection(raw);
             }
 
@@ -569,9 +653,13 @@ ExecutionStatus Core::coreLoop(stop_token stoken) {
     ExecutionStatus ret;
 
     do {
-        if (breakFlag) [[unlikely]] {
-            while (breakFlag) {
+        if (breakFlag || haltFlag.load(memory_order_relaxed)) [[unlikely]] {
+            while (!stoken.stop_requested() && (breakFlag || haltFlag.load(memory_order_relaxed))) {
                 this_thread::yield();
+            }
+
+            if (stoken.stop_requested()) {
+                break;
             }
         }
 

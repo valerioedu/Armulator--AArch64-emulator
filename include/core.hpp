@@ -97,4 +97,7 @@ public:
     void dumpMemory(size_t start = 0, size_t end = size_t(-1)) const;
 };
 
+void setHalt(bool value);
+bool getHalt();
+
 #endif

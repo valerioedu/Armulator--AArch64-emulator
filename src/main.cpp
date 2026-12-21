@@ -61,7 +61,9 @@ void inputLoop(stop_token stoken, atomic_bool &quitRequested, SoC& soc) {
                 break;
             }
 
-            if (r > 0) {
+            if (r > 0 && static_cast<int>(c) == 8) [[unlikely]] {
+                setHalt(getHalt() ^ 1);
+            } else if (r > 0) {
                 soc.insert(c);
             }
         }
