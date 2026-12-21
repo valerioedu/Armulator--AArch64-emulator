@@ -71,6 +71,44 @@ bool getHalt() {
     return haltFlag.load(memory_order_relaxed);
 }
 
+static std::optional<u64> decodeLogicalImm(bool sf, u32 N, u32 immr, u32 imms) {
+    if (!sf && N != 0) {
+        return std::nullopt;
+    }
+
+    u32 combined = (N << 6) | (~imms & 0x3Fu);
+    if (combined == 0) {
+        return std::nullopt;
+    }
+
+    int len = 31 - std::countl_zero(combined);
+    if (len < 1) {
+        return std::nullopt;
+    }
+
+    u32 esize = 1u << len;
+    u32 levels = esize - 1;
+    u32 s = imms & levels;
+    u32 r = immr & levels;
+
+    if (s == levels) {
+        return std::nullopt;
+    }
+
+    u64 elem = (1ULL << (s + 1)) - 1;
+    if (r != 0) {
+        u64 emask = (esize == 64) ? ~0ULL : ((1ULL << esize) - 1);
+        elem = ((elem >> r) | (elem << (esize - r))) & emask;
+    }
+
+    u64 imm = elem;
+    for (u32 step = esize; step < 64; step *= 2) {
+        imm |= (imm << step);
+    }
+
+    return sf ? imm : (imm & 0xFFFF'FFFFULL);
+}
+
 Core::Core(MemoryBus& memBus, GIC& g) : memoryBus(memBus), gic(g) {
     for (u8 i{0}; i < 32; i++) {
         regs[i] = GPRegister{i, 0};
@@ -404,6 +442,90 @@ ExecutionStatus Core::executeLoadStore(u32 raw) {
         return ExecutionStatus::Success;
     }
 
+    if (extractBits(raw, 29, 24) == 0b111000 && extractBits(raw, 21, 21) == 1 && extractBits(raw, 11, 10) == 0b10) {
+        u32 size   = extractBits(raw, 31, 30);
+        u32 opc    = extractBits(raw, 23, 22);
+        u32 rm     = extractBits(raw, 20, 16);
+        u32 option = extractBits(raw, 15, 13);
+        bool s     = extractBits(raw, 12, 12) == 1;
+        u32 rn     = extractBits(raw, 9, 5);
+        u32 rt     = extractBits(raw, 4, 0);
+
+        u64 rmVal = getReg(rm, false);
+        u64 offset = 0;
+        switch (option) {
+            case 0b010: 
+                offset = rmVal & 0xFFFF'FFFFULL;
+                break;
+
+            case 0b011:
+                offset = rmVal;
+                break;
+
+            case 0b110:
+                offset = static_cast<u64>(signExtend(static_cast<u32>(rmVal), 32));
+                break;
+            
+            case 0b111:
+                offset = rmVal;
+                break;
+
+            default:
+                return ExecutionStatus::Fail;
+        }
+
+        if (s) {
+            offset <<= size;
+        }
+
+        u64 addr = getReg(rn, true) + offset;
+
+        if (opc == 0) {
+            u64 rtVal = getReg(rt, false);
+            if (size == 3) {
+                write<u64>(addr, rtVal);
+            } else if (size == 2) {
+                write<u32>(addr, static_cast<u32>(rtVal));
+            } else if (size == 1) {
+                write<u16>(addr, static_cast<u16>(rtVal));
+            } else {
+                write<u8>(addr, static_cast<u8>(rtVal));
+            }
+        } else if (opc == 1) {
+            u64 r = 0;
+            if (size == 3) {
+                r = read<u64>(addr);
+            } else if (size == 2) {
+                r = read<u32>(addr);
+            } else if (size == 1) {
+                r = read<u16>(addr);
+            } else {
+                r = read<u8>(addr);
+            }
+
+            setReg(rt, r, false);
+        } else {
+            if (size == 3 || (size == 2 && opc == 3)) {
+                return ExecutionStatus::Fail;
+            }
+            u64 r = 0;
+            if (size == 0) {
+                i64 sext = signExtend(read<u8>(addr), 8);
+                r = (opc == 2) ? static_cast<u64>(sext) : (static_cast<u64>(sext) & 0xFFFF'FFFFULL);
+            } else if (size == 1) {
+                i64 sext = signExtend(read<u16>(addr), 16);
+                r = (opc == 2) ? static_cast<u64>(sext) : (static_cast<u64>(sext) & 0xFFFF'FFFFULL);
+            } else {
+                r = static_cast<u64>(signExtend(read<u32>(addr), 32));
+            }
+
+            setReg(rt, r, false);
+        }
+
+        pc.setValue(pc.getValue() + 4);
+        return ExecutionStatus::Success;
+    }
+
     return ExecutionStatus::Fail;
 }
 
@@ -553,6 +675,69 @@ ExecutionStatus Core::executeArithmetic(u32 raw) {
         return ExecutionStatus::Success;
     }
 
+    if (extractBits(raw, 28, 23) == 0b100100) {
+        bool sf = extractBits(raw, 31, 31) == 1;
+        u32 opc = extractBits(raw, 30, 29);
+        u32 N = extractBits(raw, 22, 22);
+        u32 immr = extractBits(raw, 21, 16);
+        u32 imms = extractBits(raw, 15, 10);
+        u32 rn   = extractBits(raw, 9, 5);
+        u32 rd   = extractBits(raw, 4, 0);
+
+        auto immOpt = decodeLogicalImm(sf, N, immr, imms);
+        if (!immOpt) [[unlikely]] {
+            return ExecutionStatus::Fail;
+        }
+
+        u64 imm = *immOpt;
+        u64 rnVal = getReg(rn);
+        if (!sf) {
+            rnVal &= 0xFFFF'FFFFULL;
+        }
+
+        u64 ret = 0;
+        switch (opc) {
+            case 0b00:
+                ret = rnVal & imm;
+                break;
+            
+            case 0b01:
+                ret = rnVal | imm;
+                break;
+
+            case 0b10:
+                ret = rnVal ^ imm;
+                break;
+            
+            case 0b11:
+                ret = rnVal & imm;
+                break;
+        }
+
+        if (!sf) {
+            ret &= 0xFFFF'FFFFULL;
+        }
+
+        if (opc == 0b11) {
+            u32 nzcv = 0;
+            if (sf ? ((ret >> 63) & 1) : ((ret >> 31) & 1)) {
+                nzcv |= (1u << 31);
+            }
+
+            if (ret == 0) {
+                nzcv |= (1u << 30);
+            }
+
+            NZCV.setValue(nzcv);
+            setReg(rd, ret);
+        } else {
+            setReg(rd, ret, true);
+        }
+
+        pc.setValue(pc.getValue() + 4);
+        return ExecutionStatus::Success;
+    }
+
     return ExecutionStatus::Fail;
 }
 
@@ -562,6 +747,11 @@ ExecutionStatus Core::executeBitfield(u32 raw) {
 }
 
 ExecutionStatus Core::executeSystem(u32 raw) {
+    if (raw == 0b11010101000000110010000000011111) {
+        pc.setValue(pc.getValue() + 4);
+        return ExecutionStatus::Success;
+    }
+
     if (extractBits(raw, 31, 22) == 0b1101010100) {
         bool isRead = extractBits(raw, 21, 21) == 1;
         u32 sysReg = extractBits(raw, 20, 5);
