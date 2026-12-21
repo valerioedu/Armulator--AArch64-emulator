@@ -3,7 +3,6 @@
 
 #include <common.hpp>
 #include <string>
-#include <bit>
 
 template <typename T>
 class Register {
@@ -46,6 +45,7 @@ private:
     u8 prefix; // 0 -> double, 1 -> vector, 2 -> SVE
 
 public:
+    VectorRegister() : Register(0, 0), prefix(1) { }
     VectorRegister(u8 id, u128 val = 0, u8 mod = 2) : Register(id, val), prefix(mod) { }
 
     std::string getName() const override {
@@ -58,8 +58,8 @@ public:
         }
     }
 
-    double getValue() const;
-    void setValue(double val);
+    double getDouble() const;
+    void setDouble(double val);
 };
 
 class PredicateRegister : public Register<u16> {

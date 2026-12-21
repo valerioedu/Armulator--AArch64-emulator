@@ -60,6 +60,7 @@ private:
 
 public:
     std::array<GPRegister, 32> regs;
+    std::array<VectorRegister, 32> vregs;
     SpecialRegister pc{33, "pc", 0};
     SpecialRegister DAIF{33, "DAIF", 0};
     SpecialRegister NZCV{33,"NZCV", 0};

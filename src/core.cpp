@@ -74,6 +74,7 @@ bool getHalt() {
 Core::Core(MemoryBus& memBus, GIC& g) : memoryBus(memBus), gic(g) {
     for (u8 i{0}; i < 32; i++) {
         regs[i] = GPRegister{i, 0};
+        vregs[i] = VectorRegister{i, 0};
     }
 
     RVBAR_EL3.setValue(0ULL);
@@ -312,6 +313,91 @@ ExecutionStatus Core::executeLoadStore(u32 raw) {
             setReg(rt, r, false);
         } else {
             return ExecutionStatus::Fail;
+        }
+
+        pc.setValue(pc.getValue() + 4);
+        return ExecutionStatus::Success;
+    }
+
+    if (u32 mode = extractBits(raw, 25, 23); extractBits(raw, 29, 27) == 0b101 && mode <= 0b011) {
+        u32 opc = extractBits(raw, 31, 30);
+        bool v = extractBits(raw, 26, 26) == 1;
+        bool l = extractBits(raw, 22, 22) == 1;
+        u32 imm7 = extractBits(raw, 21, 15);
+        u32 rt2 = extractBits(raw, 14, 10);
+        u32 rn = extractBits(raw, 9, 5);
+        u32 rt1 = extractBits(raw, 4, 0);
+
+        if ((!v && (opc == 0b11 || (opc == 0b01 && (!l || mode == 0b000)))) || (v && opc == 0b11)) [[unlikely]] {
+            return ExecutionStatus::Fail;
+        }
+
+        u32 shift = v ? (2 + opc) : (opc == 0b10 ? 3 : 2);
+        bool is64Bit = opc == 0b10;
+
+        i64 offset = signExtend(imm7, 7) << shift;
+        u64 rnVal = getReg(rn, true);
+        u64 wbAddr = rnVal + static_cast<u64>(offset);
+        u64 addr = (mode == 0b001) ? rnVal : wbAddr;
+
+        if (v) [[unlikely]] {
+            u64 stride = 1ULL << shift;
+            if (l) {
+                if (opc == 0b00) {
+                    vregs[rt1].setValue(memoryBus.read<u32>(addr));
+                    vregs[rt2].setValue(memoryBus.read<u32>(addr + stride));
+                } else if (opc == 0b01) {
+                    vregs[rt1].setValue(memoryBus.read<u64>(addr));
+                    vregs[rt2].setValue(memoryBus.read<u64>(addr + stride));
+                } else {
+                    auto read128 = [&](u64 a) -> u128 {
+                        return static_cast<u128>(memoryBus.read<u64>(a)) |
+                            (static_cast<u128>(memoryBus.read<u64>(a + 8)) << 64);
+                    };
+
+                    vregs[rt1].setValue(read128(addr));
+                    vregs[rt2].setValue(read128(addr + stride));
+                }
+            } else {
+                if (opc == 0b00) {
+                    memoryBus.write<u32>(addr, static_cast<u32>(vregs[rt1].getValue()));
+                    memoryBus.write<u32>(addr + stride, static_cast<u32>(vregs[rt2].getValue()));
+                } else if (opc == 0b01) {
+                    memoryBus.write<u64>(addr, static_cast<u64>(vregs[rt1].getValue()));
+                    memoryBus.write<u64>(addr + stride, static_cast<u64>(vregs[rt2].getValue()));
+                } else {
+                    auto write128 = [&](u64 a, u128 val) {
+                        memoryBus.write<u64>(a, static_cast<u64>(val));
+                        memoryBus.write<u64>(a + 8, static_cast<u64>(val >> 64));
+                    };
+
+                    write128(addr, vregs[rt1].getValue());
+                    write128(addr + stride, vregs[rt2].getValue());
+                }
+            }
+        } else if (l) [[likely]] {
+            if (is64Bit) {
+                setReg(rt1, memoryBus.read<u64>(addr));
+                setReg(rt2, memoryBus.read<u64>(addr + sizeof(u64)));
+            } else if (opc == 0b01) {
+                setReg(rt1, static_cast<u64>(signExtend(memoryBus.read<u32>(addr), 32)));
+                setReg(rt2, static_cast<u64>(signExtend(memoryBus.read<u32>(addr + sizeof(u32)), 32)));
+            } else {
+                setReg(rt1, memoryBus.read<u32>(addr));
+                setReg(rt2, memoryBus.read<u32>(addr + sizeof(u32)));
+            }
+        } else {
+            if (is64Bit) {
+                memoryBus.write<u64>(addr, getReg(rt1));
+                memoryBus.write<u64>(addr + sizeof(u64), getReg(rt2));
+            } else {
+                memoryBus.write<u32>(addr, static_cast<u32>(getReg(rt1)));
+                memoryBus.write<u32>(addr + sizeof(u32), static_cast<u32>(getReg(rt2)));
+            }
+        }
+
+        if (mode == 0b001 || mode == 0b011) {
+            setReg(rn, wbAddr, true);
         }
 
         pc.setValue(pc.getValue() + 4);
